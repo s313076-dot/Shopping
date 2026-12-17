@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>智慧購物籃結帳</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Microsoft JhengHei", sans-serif;
+      background: #f4f6f8;
+      color: #1f2937;
+    }
+    .card {
+      max-width: 480px;
+      margin: 0 auto;
+      background: #fff;
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    h1 { font-size: 20px; margin: 0; }
+    .badge {
+      font-size: 13px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #e0f2fe;
+      color: #0369a1;
+      font-weight: 600;
+    }
+    .badge.paid { background: #dcfce7; color: #15803d; }
+    .badge.err { background: #fee2e2; color: #b91c1c; }
+    .error {
+      display: none;
+      background: #fee2e2;
+      color: #b91c1c;
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 14px;
+      margin-bottom: 12px;
+      line-height: 1.4;
+    }
+    .empty {
+      text-align: center;
+      color: #6b7280;
+      padding: 36px 0;
+      font-size: 15px;
+      line-height: 1.6;
+    }
+    .item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 0;
+      border-bottom: 1px solid #f1f5f9;
+    }
+    .item-info { min-width: 0; flex: 1; }
+    .item-name { font-weight: 600; font-size: 16px; word-break: break-word; }
+    .item-sub { font-size: 13px; color: #6b7280; margin-top: 3px; word-break: break-all; }
+    .copy-btn {
+      margin-top: 6px;
+      padding: 3px 8px;
+      font-size: 12px;
+      border-radius: 6px;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      color: #334155;
+      cursor: pointer;
+    }
+    .qty-ctrl { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .qty-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 8px;
+      border: 1px solid #d1d5db;
+      background: #fff;
+      font-size: 18px;
+      font-weight: 600;
+      color: #1f2937;
+      cursor: pointer;
+    }
+    .qty-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .qty-num { min-width: 24px; text-align: center; font-weight: 600; font-size: 16px; }
+    .summary {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 2px solid #e5e7eb;
+    }
+    .total { font-size: 24px; font-weight: 700; color: #111827; }
+    .btn {
+      width: 100%;
+      padding: 14px;
+      border: none;
+      border-radius: 12px;
+      font-size: 16px;
+      font-weight: 700;
+      margin-top: 12px;
+      cursor: pointer;
+    }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-pay { background: #16a34a; color: #fff; }
+    .btn-reset { background: #e5e7eb; color: #374151; }
+    .btn-reset.confirming { background: #dc2626; color: #fff; }
+    .paid-box {
+      display: none;
+      margin-top: 14px;
+      padding: 14px;
+      border-radius: 12px;
+      background: #dcfce7;
+      color: #166534;
+      text-align: center;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <h1 id="title">智慧購物籃</h1>
+      <span id="status-badge" class="badge">連線中...</span>
+    </div>
+    <div id="error-box" class="error"></div>
+    <div id="item-list"></div>
+    <div class="summary">
+      <span id="item-count">共 0 件商品</span>
+      <span id="total-price" class="total">NT$ 0</span>
+    </div>
+    <div id="paid-box" class="paid-box">已完成模擬付款，購物籃已鎖定，請直接離店</div>
+    <button id="pay-btn" class="btn btn-pay" onclick="checkout()" disabled>確認結帳</button>
+    <button id="reset-btn" class="btn btn-reset" onclick="handleResetClick()">清空 / 開始新購物</button>
+  </div>
+
+  <script>
+    // ===== 已填好 Firebase 網址 =====
+    const RAW_DB_URL = "https://shopping-676767-default-rtdb.asia-southeast1.firebasedatabase.app/";
+
+    // ===== 已填入 10 組商品 UID 對照表（名稱與價格可隨時修改） =====
+    const PRODUCTS = {
+      "53DD635BA50001": { name: "可樂 1", price: 25 },
+      "53EC635BA50001": { name: "洋芋片 2", price: 35 },
+      "53DC635BA50001": { name: "泡麵 3", price: 55 },
+      "53DB635BA50001": { name: "綠茶 4", price: 20 },
+      "53EE635BA50001": { name: "巧克力 5", price: 40 },
+      "53E6635BA50001": { name: "牛奶 6", price: 45 },
+      "53ED635BA50001": { name: "麵包 7", price: 30 },
+      "53E4635BA50001": { name: "餅乾 8", price: 28 },
+      "53E5635BA50001": { name: "礦泉水 9", price: 18 },
+      "53E3635BA50001": { name: "咖啡 10", price: 49 }
+    };
+    // ===============================================================
+
+    const DB_URL = RAW_DB_URL.trim().replace(/\/+$/, "");
+    const params = new URLSearchParams(window.location.search);
+    const BASKET_ID = params.get("id") || "basket_01";
+    document.getElementById("title").textContent = "購物籃 " + BASKET_ID;
+
+    let latestGroups = {};
+    let isPaid = false;
+    let isBusy = false;
+    let requestVersion = 0;
+    let resetConfirmTimer = null;
+
+    function normUid(uid) {
+      return String(uid || "").toUpperCase().replace(/[^A-F0-9]/g, "");
+    }
+
+    function escapeHtml(text) {
+      return String(text).replace(/[&<>"']/g, (c) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+      }[c]));
+    }
+
+    function showError(msg) {
+      const box = document.getElementById("error-box");
+      if (!msg) {
+        box.style.display = "none";
+        box.textContent = "";
+      } else {
+        box.style.display = "block";
+        box.textContent = msg;
+      }
+    }
+
+    function setBadge(text, type) {
+      const badge = document.getElementById("status-badge");
+      badge.textContent = text;
+      badge.className = "badge" + (type ? " " + type : "");
+    }
+
+    function copyUid(uid, btn) {
+      const done = () => {
+        const orig = btn.textContent;
+        btn.textContent = "已複製";
+        setTimeout(() => { btn.textContent = orig; }, 1200);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(uid).then(done).catch(() => {
+          window.prompt("請手動複製此 UID：", uid);
+        });
+      } else {
+        window.prompt("請手動複製此 UID：", uid);
+      }
+    }
+
+    function render(data) {
+      const itemsObj = (data && data.items) ? data.items : {};
+      const status = (data && data.status) ? data.status : "SHOPPING";
+      isPaid = (status === "PAID");
+
+      setBadge(isPaid ? "已結帳" : "購物中", isPaid ? "paid" : "");
+      document.getElementById("paid-box").style.display = isPaid ? "block" : "none";
+
+      // 依 UID 分組統計數量，保留 Firebase 原始流水號供單筆刪除
+      const groups = {};
+      for (const [key, entry] of Object.entries(itemsObj)) {
+        if (!entry || !entry.uid) continue;
+        const uid = normUid(entry.uid);
+        if (!uid) continue;
+        if (!groups[uid]) groups[uid] = { uid, keys: [] };
+        groups[uid].keys.push(key);
+      }
+      latestGroups = groups;
+
+      const listEl = document.getElementById("item-list");
+      const uids = Object.keys(groups);
+      let totalQty = 0;
+      let totalPrice = 0;
+
+      if (uids.length === 0) {
+        listEl.innerHTML = `<div class="empty">購物籃是空的<br/>請將貼有 NFC 貼紙的商品刷過感應區</div>`;
+      } else {
+        let html = "";
+        for (const uid of uids) {
+          const qty = groups[uid].keys.length;
+          const info = PRODUCTS[uid] || { name: "未建檔商品", price: 0, unknown: true };
+          const subtotal = info.price * qty;
+          totalQty += qty;
+          totalPrice += subtotal;
+
+          const subHtml = info.unknown
+            ? `<div class="item-sub">UID：${escapeHtml(uid)}</div>
+               <button class="copy-btn" onclick="copyUid('${uid}', this)">複製 UID</button>`
+            : `<div class="item-sub">單價 NT$ ${info.price}｜小計 NT$ ${subtotal}</div>`;
+
+          html += `
+            <div class="item">
+              <div class="item-info">
+                <div class="item-name">${escapeHtml(info.name)}</div>
+                ${subHtml}
+              </div>
+              <div class="qty-ctrl">
+                <button class="qty-btn" ${isPaid ? "disabled" : ""} onclick="removeOne('${uid}')">−</button>
+                <span class="qty-num">${qty}</span>
+                <button class="qty-btn" ${isPaid ? "disabled" : ""} onclick="addOne('${uid}')">＋</button>
+              </div>
+            </div>`;
+        }
+        listEl.innerHTML = html;
+      }
+
+      document.getElementById("item-count").textContent = `共 ${totalQty} 件商品`;
+      document.getElementById("total-price").textContent = `NT$ ${totalPrice}`;
+      document.getElementById("pay-btn").disabled = isPaid || totalQty === 0;
+    }
+
+    async function fetchBasket() {
+      if (isBusy) return;
+      const myVersion = requestVersion;
+      try {
+        const res = await fetch(`${DB_URL}/baskets/${BASKET_ID}.json`, { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (myVersion !== requestVersion || isBusy) return;
+        showError("");
+        render(data);
+      } catch (err) {
+        if (myVersion !== requestVersion) return;
+        setBadge("連線異常", "err");
+        showError("無法連線到 Firebase，請確認網路正常且測試模式規則未過期。");
+      }
+    }
+
+    async function sendRequest(url, options) {
+      const res = await fetch(url, options);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res;
+    }
+
+    async function addOne(uid) {
+      if (isPaid || isBusy) return;
+      isBusy = true;
+      requestVersion++;
+      try {
+        await sendRequest(`${DB_URL}/baskets/${BASKET_ID}/items.json`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ uid, timestamp: String(Date.now()) })
+        });
+      } catch (err) {
+        showError("新增商品失敗：" + err.message);
+      } finally {
+        isBusy = false;
+        fetchBasket();
+      }
+    }
+
+    async function removeOne(uid) {
+      if (isPaid || isBusy) return;
+      const group = latestGroups[uid];
+      if (!group || group.keys.length === 0) return;
+      const targetKey = group.keys[group.keys.length - 1];
+      isBusy = true;
+      requestVersion++;
+      try {
+        await sendRequest(`${DB_URL}/baskets/${BASKET_ID}/items/${targetKey}.json`, {
+          method: "DELETE"
+        });
+      } catch (err) {
+        showError("移除商品失敗：" + err.message);
+      } finally {
+        isBusy = false;
+        fetchBasket();
+      }
+    }
+
+    async function checkout() {
+      if (isPaid || isBusy) return;
+      isBusy = true;
+      requestVersion++;
+      try {
+        await sendRequest(`${DB_URL}/baskets/${BASKET_ID}/status.json`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify("PAID")
+        });
+      } catch (err) {
+        showError("結帳更新失敗：" + err.message);
+      } finally {
+        isBusy = false;
+        fetchBasket();
+      }
+    }
+
+    // 雙擊確認機制（避免手機瀏覽器或 LINE 內建瀏覽器擋彈窗）
+    function handleResetClick() {
+      if (isBusy) return;
+      const btn = document.getElementById("reset-btn");
+      if (!resetConfirmTimer) {
+        btn.textContent = "再點一次確認清空購物籃";
+        btn.classList.add("confirming");
+        resetConfirmTimer = setTimeout(() => {
+          btn.textContent = "清空 / 開始新購物";
+          btn.classList.remove("confirming");
+          resetConfirmTimer = null;
+        }, 3000);
+        return;
+      }
+      clearTimeout(resetConfirmTimer);
+      resetConfirmTimer = null;
+      btn.textContent = "清空 / 開始新購物";
+      btn.classList.remove("confirming");
+      resetBasket();
+    }
+
+    async function resetBasket() {
+      isBusy = true;
+      requestVersion++;
+      try {
+        await sendRequest(`${DB_URL}/baskets/${BASKET_ID}/items.json`, { method: "DELETE" });
+        await sendRequest(`${DB_URL}/baskets/${BASKET_ID}/status.json`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify("SHOPPING")
+        });
+      } catch (err) {
+        showError("清空購物籃失敗：" + err.message);
+      } finally {
+        isBusy = false;
+        fetchBasket();
+      }
+    }
+
+    fetchBasket();
+    setInterval(fetchBasket, 1000);
+  </script>
+</body>
+</html>
